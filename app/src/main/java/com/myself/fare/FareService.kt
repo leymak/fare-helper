@@ -20,7 +20,12 @@ class FareService : AccessibilityService() {
     private var tv: TextView? = null
 
     private val streetRe = Regex(
-        "(ул\\.?|улица|пр-т|проспект|пер\\.?|переулок|ш\\.?|шоссе|бульвар|б-р|наб\\.?|пл\\.?|аллея|линия)",
+        "(^|\\s|,)(ул\\.?|улица|пр-т|проспект|пер\\.?|переулок|ш\\.?|шоссе|бульвар|б-р|наб\\.?|пл\\.?|аллея|тракт|тупик|проезд)(\\s|\\.|,|$)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val junkRe = Regex(
+        "(перейти во внешнюю навигацию|оплата картой|оплата наличными|средняя подача|принять|пропустить|эконом|комфорт\\+?|бизнес)",
         RegexOption.IGNORE_CASE
     )
 
@@ -35,8 +40,8 @@ class FareService : AccessibilityService() {
         Log.d("FARE", texts.joinToString(" | "))
 
         val addr = texts
-            .map { it.replace(Regex(",\\s*подъезд\\s*\\d+.*", RegexOption.IGNORE_CASE), "").trim() }
-            .filter { streetRe.containsMatchIn(it) && it.length in 6..120 }
+            .map { cleanCandidate(it) }
+            .filter { it.isNotEmpty() && streetRe.containsMatchIn(it) && it.length in 6..120 }
             .distinct()
 
         if (addr.size < 2) {
@@ -53,7 +58,7 @@ class FareService : AccessibilityService() {
             delay(300)
             val r = Geo.route(addr[0], addr[1])
             if (r == null) {
-                show("Не удалось построить маршрут\nА: ${addr[0]}\nБ: ${addr[1]}")
+                show("Не удалось найти адрес\nА: ${addr[0]}\nБ: ${addr[1]}")
                 return@launch
             }
             val sb = StringBuilder("%.1f км • %.0f мин\n".format(r.km, r.min))
@@ -62,6 +67,27 @@ class FareService : AccessibilityService() {
             }
             show(sb.toString().trim())
         }
+    }
+
+    private fun cleanCandidate(raw: String): String {
+        var s = raw.trim()
+        if (junkRe.containsMatchIn(s) && !s.contains(",")) return ""
+
+        // Убираем ведущую метку "А " или "Б "
+        s = s.replace(Regex("^[АБ]\\s*[:\\-]?\\s*", RegexOption.IGNORE_CASE), "")
+
+        // Режем всё после подъезда, времени (17:25) или служебных слов
+        s = s.replace(Regex(",?\\s*подъезд\\s*\\d+.*", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("\\s+\\d{1,2}:\\d{2}\\b.*"), "")
+        s = s.replace(
+            Regex("\\s+(Оплата картой|Оплата наличными|Комфорт\\+?|Эконом|Бизнес|Средняя подача).*", RegexOption.IGNORE_CASE),
+            ""
+        )
+
+        // Нормализуем корпус: 21к5 -> 21 к5
+        s = s.replace(Regex("(\\d+)к(\\d+)", RegexOption.IGNORE_CASE), "$1 к$2")
+        s = s.replace(Regex("\\s+"), " ").trim(' ', ',', '.')
+        return s
     }
 
     private fun collect(n: AccessibilityNodeInfo?, out: MutableList<String>) {
